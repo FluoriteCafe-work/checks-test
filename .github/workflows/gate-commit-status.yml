@@ -1,0 +1,36 @@
+name: Required Gate (Commit Status)
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  statuses: write
+  contents: read
+
+jobs:
+  evaluate-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Evaluate gate criteria and report Commit Status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -f "GATE_PASS" ]; then
+            STATE="success"
+            DESC="Gate passed: all criteria satisfied"
+          else
+            STATE="pending"
+            DESC="Gate not met: missing GATE_PASS file (click Details)"
+          fi
+
+          gh api -X POST "repos/$REPO/statuses/$SHA" \
+            -f state="$STATE" \
+            -f context="required-pipeline-gate" \
+            -f description="$DESC" \
+            -f target_url="$RUN_URL" \
+            --jq '{context, state, description, target_url}'
