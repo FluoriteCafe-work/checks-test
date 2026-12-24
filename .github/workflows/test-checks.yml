@@ -1,0 +1,95 @@
+name: Test Check Runs Behavior
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  checks: write
+  statuses: write
+  contents: read
+
+jobs:
+  test-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test Check Runs API behaviors
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -x
+          echo "Testing on SHA=$SHA"
+
+          # 1. action_required
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name="gate-action-required" \
+            -f head_sha="$SHA" \
+            -f status="completed" \
+            -f conclusion="action_required" \
+            -f details_url="https://github.com/$REPO" \
+            -f "output[title]=Action required" \
+            -f "output[summary]=Gate failed, action required" \
+            --jq '{id, name, status, conclusion}'
+
+          # 2. neutral
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name="gate-neutral" \
+            -f head_sha="$SHA" \
+            -f status="completed" \
+            -f conclusion="neutral" \
+            -f "output[title]=Neutral" \
+            -f "output[summary]=Gate neutral" \
+            --jq '{id, name, status, conclusion}'
+
+          # 3. in_progress (left open to represent unsatisfied gate without red X)
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name="gate-in-progress" \
+            -f head_sha="$SHA" \
+            -f status="in_progress" \
+            -f "output[title]=Gate not yet satisfied" \
+            -f "output[summary]=Waiting for gate criteria to pass" \
+            --jq '{id, name, status, conclusion}'
+
+          # 4. queued
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name="gate-queued" \
+            -f head_sha="$SHA" \
+            -f status="queued" \
+            -f "output[title]=Gate queued" \
+            -f "output[summary]=Waiting for gate criteria to pass" \
+            --jq '{id, name, status, conclusion}'
+
+          # 5. Test reverting a completed success check run via PATCH
+          ID_PATCH=$(gh api -X POST "repos/$REPO/check-runs" \
+            -f name="gate-revert-patch" \
+            -f head_sha="$SHA" \
+            -f status="completed" \
+            -f conclusion="success" \
+            --jq '.id')
+          echo "Created gate-revert-patch id=$ID_PATCH"
+
+          echo "Attempting PATCH completed -> in_progress:"
+          gh api -X PATCH "repos/$REPO/check-runs/$ID_PATCH" \
+            -f status="in_progress" \
+            -f "output[title]=Reverted to in_progress" \
+            -f "output[summary]=Re-evaluated and no longer passing" || true
+
+          # 6. Test DELETE check run
+          echo "Attempting DELETE check-run:"
+          gh api -X DELETE "repos/$REPO/check-runs/$ID_PATCH" || true
+
+          # 7. Test creating a new in_progress check run with same name after success
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name="gate-revert-new" \
+            -f head_sha="$SHA" \
+            -f status="completed" \
+            -f conclusion="success" \
+            --jq '{id, name, status, conclusion}'
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name="gate-revert-new" \
+            -f head_sha="$SHA" \
+            -f status="in_progress" \
+            -f "output[title]=Re-evaluated: not passing" \
+            -f "output[summary]=Latest check run is in_progress" \
+            --jq '{id, name, status, conclusion}'
